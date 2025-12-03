@@ -1,0 +1,611 @@
+#define _CRT_SECURE_NO_WARNINGS 
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <ctype.h>
+
+#define MAX_NAZWA 100
+
+typedef struct {
+    char nazwa[MAX_NAZWA]; // nazwa pliku
+    char zn[3];            // format pliku (np. "P2")
+    int szer;             // szerokość obrazu
+    int wys;              // wysokość obrazu
+    int max;              // maksymalna wartość piksela
+    int** tab;            // wskaźnik na dwuwymiarową tablicę pikseli
+} obraz;
+
+/* Stara wersja struktury obrazu
+typedef struct {
+    char nazwa[MAX_NAZWA];
+    char zn[3];
+    int szer;
+    int wys;
+    int max;
+    int** tab;
+} obraz;
+*/
+
+//zarządzania bazą obrazów 
+obraz* tablica_obrazow = NULL; // dynamiczna tablica obrazów
+int rozmiar_bazy = 0;
+
+/* zwalniania pamięci obrazu */
+void zwolnij_obraz(obraz* o) {
+    if (o->tab != NULL) {
+        for (int i = 0; i < o->szer; i++) {
+            free(o->tab[i]);
+        }
+        free(o->tab);
+        o->tab = NULL;
+    }
+}
+
+/* alokacji tablicy pikseli obrazu */
+int alokuj_tablice(obraz* o) {
+    o->tab = malloc(o->szer * sizeof(int*));
+    if (o->tab == NULL) return 0;
+    for (int i = 0; i < o->szer; i++) {
+        o->tab[i] = malloc(o->wys * sizeof(int));
+        if (o->tab[i] == NULL) {
+            for (int j = 0; j < i; j++) free(o->tab[j]);
+            free(o->tab);
+            o->tab = NULL;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*  odczytu liczby z  komentarzy */
+int czytaj_liczbe(FILE* f, int* wartosc) {
+    int c;
+    do {
+        c = fgetc(f);
+        if (c == '#') {
+            while ((c = fgetc(f)) != '\n' && c != EOF);
+        }
+        else {
+            ungetc(c, f);
+            break;
+        }
+    } while (1);
+    if (fscanf(f, "%d", wartosc) != 1) return 0;
+    return 1;
+}
+
+/*  odczytu obrazu PGM  */
+int odczyt_pgm(const char* nazwa, obraz* o) {
+    FILE* f = fopen(nazwa, "rt");
+    if (f == NULL) {
+        printf("nie mozna otworzyc pliku %s\n", nazwa);
+            return 0;
+    }
+    fscanf(f, "%s", o->zn);
+    if (strcmp(o->zn, "P2") != 0) {
+        printf("nieobslugiwany format: %s\n", o->zn);
+            fclose(f);
+        return 0;
+    }
+    if (!czytaj_liczbe(f, &o->szer) || !czytaj_liczbe(f, &o->wys) || !czytaj_liczbe(f, &o->max)) {
+        printf("blad odczytu rozmiaru lub max\n");
+            fclose(f);
+        return 0;
+    }
+    if (!alokuj_tablice(o)) {
+        printf("blad alokacji pamieci\n");
+            fclose(f);
+        return 0;
+    }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int val;
+            if (!czytaj_liczbe(f, &val)) {
+                printf("blad odczytu pikseli\n");
+                    zwolnij_obraz(o);
+                fclose(f);
+                return 0;
+            }
+            o->tab[j][i] = val;
+        }
+    }
+    fclose(f);
+    strncpy(o->nazwa, nazwa, MAX_NAZWA);
+    return 1;
+}
+
+/*  zapisu obrazu PGM  */
+int zapis_pgm(const char* nazwa, const obraz* o) {
+    FILE* f = fopen(nazwa, "w");
+    if (f == NULL) {
+        printf("nie mozna otworzyc pliku %s do zapisu\n", nazwa);
+            return 0;
+    }
+    fprintf(f, "%s\n", o->zn);
+        fprintf(f, "%d %d\n", o->szer, o->wys);
+            fprintf(f, "%d\n", o->max);
+                for (int i = 0; i < o->wys; i++) {
+                    for (int j = 0; j < o->szer; j++) {
+                        fprintf(f, "%d ", o->tab[j][i]);
+                    }
+                    fprintf(f, "\n");
+                }
+    fclose(f);
+    return 1;
+}
+
+/*  wyświetlenia obrazu w konsoli */
+void pokaz(const obraz* o) {
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            printf("%3d ", o->tab[j][i]);
+        }
+        printf("\n");
+    }
+}
+
+/*  obrotu obrazu o 90, 180, 270  */
+void obrot(obraz* o, int stopnie) {
+    int k = (stopnie / 90) % 4;
+    int nowa_szer = o->wys;
+    int nowa_wys = o->szer;
+    int** tmp = malloc(nowa_szer * sizeof(int*));
+    for (int i = 0; i < nowa_szer; i++) {
+        tmp[i] = malloc(nowa_wys * sizeof(int));
+    }
+    if (k == 1) {
+        for (int x = 0; x < o->szer; x++) {
+            for (int y = 0; y < o->wys; y++) {
+                tmp[x][y] = o->tab[o->szer - 1 - y][x];
+            }
+        }
+    }
+    else if (k == 2) {
+        for (int x = 0; x < o->szer; x++) {
+            for (int y = 0; y < o->wys; y++) {
+                tmp[x][y] = o->tab[o->szer - 1 - x][o->wys - 1 - y];
+            }
+        }
+    }
+    else if (k == 3) {
+        for (int x = 0; x < o->szer; x++) {
+            for (int y = 0; y < o->wys; y++) {
+                tmp[x][y] = o->tab[y][o->wys - 1 - x];
+            }
+        }
+    }
+    else {
+        for (int x = 0; x < o->szer; x++) {
+            for (int y = 0; y < o->wys; y++) {
+                tmp[x][y] = o->tab[x][y];
+            }
+        }
+    }
+    zwolnij_obraz(o);
+    o->tab = tmp;
+    int tmp_szer = o->szer;
+    o->szer = o->wys;
+    o->wys = tmp_szer;
+}
+
+/*  obliczania histogramu i statystyk */
+void histogram_i_statystyki(const obraz* o, const char* filename) {
+    int counts[256] = { 0 };
+    int suma = 0, max = 0, min = 255;
+    int licznik = o->szer * o->wys;
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int val = o->tab[j][i];
+            counts[val]++;
+            suma += val;
+            if (val > max) max = val;
+            if (val < min) min = val;
+        }
+    }
+    int srednia = suma / licznik;
+    printf("srednia: %d, max: %d, min: %d\n", srednia, max, min);
+        FILE * f = fopen(filename, "w");
+    if (f == NULL) {
+        printf("blad zapisu do pliku %s\n", filename);
+            return;
+    }
+    fprintf(f, "odcien,ilosc\n ");
+        for (int i = 0; i <= 255; i++) {
+            fprintf(f, "%d,%d\n", i, counts[i]);
+        }
+    fclose(f);
+    printf("histogram zapisano do %s\n", filename);
+}
+
+/* obliczania statystyk (srednia, max, min) */
+void oblicz_statystyki(const obraz* o, int* sr, int* max, int* min) {
+    long long suma = 0;
+    *max = o->tab[0][0];
+    *min = o->tab[0][0];
+    int licznik = o->szer * o->wys;
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int val = o->tab[j][i];
+            suma += val;
+            if (val > *max) *max = val;
+            if (val < *min) *min = val;
+        }
+    }
+    *sr = suma / licznik;
+}
+
+/*  odbicia osi pionowej i poziomej */
+void odbicie_pionowe(obraz* o) {
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer / 2; j++) {
+            int tmp = o->tab[j][i];
+            o->tab[j][i] = o->tab[o->szer - 1 - j][i];
+            o->tab[o->szer - 1 - j][i] = tmp;
+        }
+    }
+}
+
+void odbicie_poziome(obraz* o) {
+    for (int i = 0; i < o->wys / 2; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int tmp = o->tab[j][i];
+            o->tab[j][i] = o->tab[j][o->wys - 1 - i];
+            o->tab[j][o->wys - 1 - i] = tmp;
+        }
+    }
+}
+
+/*  dodania szumu "pieprz i sól" */
+void dodaj_szum(obraz* o, double p) {
+    srand(time(NULL));
+    int liczba_pikseli = o->szer * o->wys;
+    int ile = (int)(liczba_pikseli * p);
+    for (int k = 0; k < ile; k++) {
+        int x = rand() % o->szer;
+        int y = rand() % o->wys;
+        o->tab[x][y] = rand() % 256;
+    }
+    printf("dodano szum\n");
+}
+
+/*  filtra medianowego 3x3 */
+void filtr_medianowy(obraz* o) {
+    int** tmp = malloc(o->szer * sizeof(int*));
+    for (int i = 0; i < o->szer; i++) {
+        tmp[i] = malloc(o->wys * sizeof(int));
+    }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int lista[9];
+            int count = 0;
+            for (int y = i - 1; y <= i + 1; y++) {
+                for (int x = j - 1; x <= j + 1; x++) {
+                    if (x >= 0 && x < o->szer && y >= 0 && y < o->wys) {
+                        lista[count++] = o->tab[x][y];
+                    }
+                }
+            }
+            // sortowanie listy
+            for (int m = 0; m < count - 1; m++) {
+                for (int n = m + 1; n < count; n++) {
+                    if (lista[n] < lista[m]) {
+                        int tmp = lista[m];
+                        lista[m] = lista[n];
+                        lista[n] = tmp;
+                    }
+                }
+            }
+            o->tab[j][i] = lista[count / 2];
+        }
+    }
+    for (int i = 0; i < o->szer; i++) free(tmp[i]);
+    free(tmp);
+}
+
+/*  filtra Gaussa 3x3 */
+void filtr_gauss(obraz* o) {
+    int kernel[3][3] = {
+        {1,2,1},
+        {2,4,2},
+        {1,2,1}
+    };
+    int suma_wa = 16;
+    int** tmp = malloc(o->szer * sizeof(int*));
+    for (int i = 0; i < o->szer; i++) {
+        tmp[i] = malloc(o->wys * sizeof(int));
+    }
+    for (int i = 0; i < o->wys; i++) {
+        for (int j = 0; j < o->szer; j++) {
+            int suma = 0;
+            for (int y = -1; y <= 1; y++) {
+                for (int x = -1; x <= 1; x++) {
+                    int xx = j + x;
+                    int yy = i + y;
+                    if (xx >= 0 && xx < o->szer && yy >= 0 && yy < o->wys) {
+                        suma += o->tab[xx][yy] * kernel[y + 1][x + 1];
+                    }
+                }
+            }
+            tmp[j][i] = suma / suma_wa;
+        }
+    }
+    for (int i = 0; i < o->szer; i++) free(o->tab[i]);
+    free(o->tab);
+    o->tab = tmp;
+}
+
+/* Funkcja do menu głównego */
+void wyswietl_menu() {
+    printf("\n--- MENU ---\n");
+    printf("1 - odczyt obraz z pliku i dodanie do bazy\n");
+    printf("2 - wyswietl liste obrazow\n");
+    printf("3 - wybierz obraz do operacji\n");
+    printf("4 - usun obraz z bazy\n");
+    printf("0 - zakoncz\n");
+    printf("Wpisz opcje: ");
+}
+
+/*  bezpiecznego odczytu liczby całkowitej */
+int bezpieczne_odczyt_int(const char* prompt) {
+    int wartosc;
+    char buf[256];
+    while (1) {
+        printf("%s", prompt);
+        if (fgets(buf, sizeof(buf), stdin) != NULL) {
+            int i = 0;
+            while (isspace(buf[i])) i++;
+            if (buf[i] == '-' || buf[i] == '+') i++;
+            int czy_blad = 0;
+            while (isdigit(buf[i])) {
+                i++;
+            }
+            if (buf[i] != '\n' && buf[i] != '\0') {
+                printf("niepoprawne dane. \n");
+                    continue;
+            }
+            if (sscanf(buf, "%d", &wartosc) != 1) {
+                printf("niepoprawne dane. \n");
+                    continue;
+            }
+            return wartosc;
+        }
+    }
+}
+
+/*  dodania obrazu do bazy */
+void dodaj_obraz_do_bazy(obraz o) {
+    // realokacja tablicy obrazów (zwiększenie rozmiaru)
+    obraz* temp = realloc(tablica_obrazow, (rozmiar_bazy + 1) * sizeof(obraz));
+    if (temp != NULL) {
+        tablica_obrazow = temp;
+        tablica_obrazow[rozmiar_bazy] = o;
+        rozmiar_bazy++;
+        printf("obraz dodany do bazy, aktualny rozmiar: %d\n ", rozmiar_bazy);
+    }
+    else {
+        printf("bład alokacji pamięci\n ");
+    }
+}
+
+/*  wyświetlenia listy obrazów w bazie */
+void wyswietl_liste_obrazow() {
+    printf("lista obrazów:\n");
+    for (int i = 0; i < rozmiar_bazy; i++) {
+        printf("%d: %s\n", i, tablica_obrazow[i].nazwa);
+    }
+}
+
+/*  wybrania obrazu z bazy */
+int wybierz_obraz() {
+    if (rozmiar_bazy == 0) {
+        printf("baza jest pusta\n");
+            return -1;
+    }
+    int index = bezpieczne_odczyt_int("podaj indeks obrazu: ");
+    if (index < 0 || index >= rozmiar_bazy) {
+        printf("niepoprawny indeks\n");
+            return -1;
+    }
+    return index;
+}
+
+/*  usunięcia obrazu z bazy */
+void usun_obraz(int index) {
+    if (index < 0 || index >= rozmiar_bazy) {
+        printf("niepoprawny indeks\n");
+            return;
+    }
+    // zwolnij pamięć 
+    zwolnij_obraz(&tablica_obrazow[index]);
+    // zastąp usuwany obraz ostatnim (bez dziur)
+    if (index != rozmiar_bazy - 1) {
+        tablica_obrazow[index] = tablica_obrazow[rozmiar_bazy - 1];
+    }
+    // realokacja tablicy obrazów
+    if (rozmiar_bazy > 1) {
+        obraz* temp = realloc(tablica_obrazow, (rozmiar_bazy - 1) * sizeof(obraz));
+        if (temp != NULL) {
+            tablica_obrazow = temp;
+        }
+        else {
+            printf("błąd realokacji pamięci podczas usuwania\n");
+        }
+    }
+    rozmiar_bazy--;
+    printf("obraz usunięty, rozmiar bazy: %d\n", rozmiar_bazy);
+}
+
+/*  operacji na wybranym obrazie  */
+void operacje_na_obrazie(int index) {
+    if (index < 0 || index >= rozmiar_bazy) {
+        printf("niepoprawny indeks\n");
+            return;
+    }
+    int opcja;
+    printf("wybierz operacje:\n");
+    printf("1 - zapisz obraz do pliku\n");
+    printf("2 - negatyw obrazu\n");
+    printf("3 - obroc obraz\n");
+    printf("4 - wyswietl obraz\n");
+    printf("5 - histogram i statystyki\n");
+    printf("6 - odbicie osi pionowej\n");
+    printf("7 - odbicie osi poziomej\n ");
+    printf("8 - dodaj szum\n ");
+    printf("9 - filtr medianowy 3x3\n");
+    printf("10 - filtr Gaussa 3x3\n");
+    printf("0 - powrot\n");
+                                                opcja = bezpieczne_odczyt_int("wpisz opcję: ");
+    obraz * o = &tablica_obrazow[index];
+
+    switch (opcja) {
+    case 1: {
+        char nazwa_pliku[MAX_NAZWA];
+        printf("podaj nazwe pliku do zapisu: ");
+        scanf("%s", nazwa_pliku);
+        if (zapis_pgm(nazwa_pliku, o))
+            printf("zapisano obraz do %s\n ", nazwa_pliku);
+        else
+                printf("bład zapisu pliku\n");
+                    break;
+    }
+    case 2: {
+        for (int i = 0; i < o->szer; i++) {
+            for (int j = 0; j < o->wys; j++) {
+                o->tab[i][j] = o->max - o->tab[i][j];
+            }
+        }
+        printf("obraz w negatywie\n");
+            pokaz(o);
+        break;
+    }
+    case 3: {
+        int kat;
+        kat = bezpieczne_odczyt_int("podaj kat obrotu (90, 180, 270): ");
+        if (kat != 90 && kat != 180 && kat != 270) {
+            printf("nieprawidłowy kat\n ");
+                break;
+        }
+        obrot(o, kat);
+        printf("obraz po obrocie:\n");
+        pokaz(o);
+        break;
+    }
+    case 4: {
+        printf("aktualny obraz:\n");
+        pokaz(o);
+        break;
+    }
+    case 5: {
+        int sr, max, min;
+        oblicz_statystyki(o, &sr, &max, &min);
+        printf("srednia: %d, max: %d, min: %d\n", sr, max, min);
+            char filename[MAX_NAZWA];
+        printf("podaj nazwę pliku csv: ");
+        scanf("%s", filename);
+        histogram_i_statystyki(o, filename);
+        break;
+    }
+    case 6: {
+        odbicie_pionowe(o);
+        printf("obraz odbity osi pionowej:\n");
+        pokaz(o);
+        break;
+    }
+    case 7: {
+        odbicie_poziome(o);
+        printf("obraz odbity osi poziomej:\n");
+        pokaz(o);
+        break;
+    }
+    case 8: {
+        double p;
+        printf("podaj prawdopodobienstwo szumu (np. 0.05): ");
+        if (scanf("%lf", &p) != 1) {
+            printf("niepoprawne dane\n");
+                while (getchar() != '\n');
+            break;
+        }
+        dodaj_szum(o, p);
+        printf("obraz po dodaniu szumu:\n");
+        pokaz(o);
+        break;
+    }
+    case 9: {
+        filtr_medianowy(o);
+        printf("obraz po filtrze medianowym:\n");
+        pokaz(o);
+        break;
+    }
+    case 10: {
+        filtr_gauss(o);
+        printf("obraz po filtrze Gaussa:\n");
+        pokaz(o);
+        break;
+    }
+    case 0:
+        printf("powrót do głownego menu\n");
+            break;
+    default:
+        printf("nieznana opcja\n");
+    }
+}
+
+int main() {
+    int zakoncz = 0;
+    while (!zakoncz) {
+        wyswietl_menu();
+        int opcja = bezpieczne_odczyt_int("");
+        switch (opcja) {
+        case 1: {
+            // odczyt obrazu z pliku i dodanie do bazy
+            char nazwa_pliku[MAX_NAZWA];
+            printf("podaj nazwe pliku do odczytu: ");
+            scanf("%s", nazwa_pliku);
+            obraz nowy_obraz;
+            nowy_obraz.tab = NULL;
+            if (odczyt_pgm(nazwa_pliku, &nowy_obraz)) {
+                dodaj_obraz_do_bazy(nowy_obraz);
+            }
+            else {
+                printf("bład odczytu obrazu\n");
+            }
+            break;
+        }
+        case 2: {
+            // wyświetlenie listy obrazów
+            wyswietl_liste_obrazow();
+            break;
+        }
+        case 3: {
+            // wybierz obraz i operacje
+            int index = wybierz_obraz();
+            if (index != -1) {
+                operacje_na_obrazie(index);
+            }
+            break;
+        }
+        case 4: {
+            // usunięcie obrazu
+            int index = wybierz_obraz();
+            if (index != -1) {
+                usun_obraz(index);
+            }
+            break;
+        }
+        case 0: {
+            // zakończenie
+            for (int i = 0; i < rozmiar_bazy; i++) {
+                zwolnij_obraz(&tablica_obrazow[i]);
+            }
+            free(tablica_obrazow);
+            printf("koniec programu\n");
+                return 0;
+        }
+        default:
+            printf("nieznana opcja\n");
+        }
+    }
+    return 0;
+}
